@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -500,7 +501,8 @@ public class SnifferBotClient implements ClientModInitializer {
         }
 
         @Override
-        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        public boolean keyPressed(KeyEvent event) {
+            int keyCode = event.key();
             if (listeningTarget != null) {
                 if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
                     listeningTarget = null;
@@ -514,7 +516,7 @@ public class SnifferBotClient implements ClientModInitializer {
                 this.init();
                 return true;
             }
-            return super.keyPressed(keyCode, scanCode, modifiers);
+            return super.keyPressed(event);
         }
 
         @Override
