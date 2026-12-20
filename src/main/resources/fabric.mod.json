@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "snifferbot",
+  "version": "1.0.0",
+  "name": "SnifferBot",
+  "description": "Automatyczne sadzenie nasion sniffera na ziemi uprawnej z pobieraniem ze skrzyni.",
+  "authors": [
+    "micgal360yt"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.micgal360yt.snifferbot.SnifferBotClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
