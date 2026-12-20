@@ -1,32 +1,33 @@
 package com.micgal360yt.snifferbot;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.player.PlayerInventory;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.screen.GenericContainerScreenHandler;
-import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 public class SnifferBotClient implements ClientModInitializer {
@@ -41,9 +42,9 @@ public class SnifferBotClient implements ClientModInitializer {
         Mode(String label) { this.label = label; }
     }
 
-    private static KeyBinding toggleKey;
-    private static KeyBinding guiKey;
-    private static KeyBinding selectChestKey;
+    private static KeyMapping toggleKey;
+    private static KeyMapping guiKey;
+    private static KeyMapping selectChestKey;
 
     private static boolean enabled = false;
     private static boolean plantTorchflower = true;
@@ -60,24 +61,24 @@ public class SnifferBotClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.snifferbot.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, KeyBinding.Category.MISC
+        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.snifferbot.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, KeyMapping.Category.MISC
         ));
-        guiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.snifferbot.gui", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, KeyBinding.Category.MISC
+        guiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.snifferbot.gui", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, KeyMapping.Category.MISC
         ));
-        selectChestKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.snifferbot.select_chest", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, KeyBinding.Category.MISC
+        selectChestKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.snifferbot.select_chest", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, KeyMapping.Category.MISC
         ));
 
-        HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
+        HudRenderCallback.EVENT.register((GuiGraphics ctx, DeltaTracker tickCounter) -> {
             if (hudVisible) renderHud(ctx);
         });
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
     }
 
-    private void onTick(MinecraftClient client) {
-        while (toggleKey.wasPressed()) {
+    private void onTick(Minecraft client) {
+        while (toggleKey.consumeClick()) {
             enabled = !enabled;
             if (!enabled) {
                 mode = Mode.IDLE;
@@ -86,14 +87,14 @@ public class SnifferBotClient implements ClientModInitializer {
                 mode = Mode.PLANTING;
             }
         }
-        while (guiKey.wasPressed() && client.currentScreen == null) {
-            client.setScreen(new PlanterScreen(client.currentScreen));
+        while (guiKey.consumeClick() && client.screen == null) {
+            client.setScreen(new PlanterScreen(client.screen));
         }
-        while (selectChestKey.wasPressed()) {
+        while (selectChestKey.consumeClick()) {
             handleSelectChest(client);
         }
 
-        if (!enabled || client.player == null || client.world == null || client.interactionManager == null) {
+        if (!enabled || client.player == null || client.level == null || client.gameMode == null) {
             return;
         }
 
@@ -110,28 +111,28 @@ public class SnifferBotClient implements ClientModInitializer {
         tickPlanting(client);
     }
 
-    private void handleSelectChest(MinecraftClient client) {
-        if (client.player == null || client.world == null) return;
-        HitResult hit = client.crosshairTarget;
+    private void handleSelectChest(Minecraft client) {
+        if (client.player == null || client.level == null) return;
+        HitResult hit = client.hitResult;
         if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK) {
             BlockPos pos = blockHit.getBlockPos();
-            BlockState state = client.world.getBlockState(pos);
-            if (state.isOf(Blocks.CHEST) || state.isOf(Blocks.TRAPPED_CHEST) || state.isOf(Blocks.BARREL)) {
-                savedChestPos = pos.toImmutable();
-                client.player.sendMessage(
-                        Text.literal("§aSnifferBot: Zapisano skrzynię: §e" + fmtPos(savedChestPos)),
+            BlockState state = client.level.getBlockState(pos);
+            if (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST) || state.is(Blocks.BARREL)) {
+                savedChestPos = pos.immutable();
+                client.player.displayClientMessage(
+                        Component.literal("§aSnifferBot: Zapisano skrzynię: §e" + fmtPos(savedChestPos)),
                         true
                 );
                 return;
             }
         }
-        client.player.sendMessage(
-                Text.literal("§cSnifferBot: Spójrz na skrzynię lub beczkę i naciśnij H!"),
+        client.player.displayClientMessage(
+                Component.literal("§cSnifferBot: Spójrz na skrzynię lub beczkę i naciśnij H!"),
                 true
         );
     }
 
-    private void tickPlanting(MinecraftClient client) {
+    private void tickPlanting(Minecraft client) {
         int seedSlot = findHotbarSeedSlot(client.player.getInventory());
         if (seedSlot == -1) {
             if (moveSeedFromInventoryToHotbar(client)) {
@@ -155,13 +156,13 @@ public class SnifferBotClient implements ClientModInitializer {
             return;
         }
 
-        Vec3d topCenter = new Vec3d(spot.getX() + 0.5, spot.getY() + 1.0, spot.getZ() + 0.5);
+        Vec3 topCenter = new Vec3(spot.getX() + 0.5, spot.getY() + 1.0, spot.getZ() + 0.5);
         lookAt(client, topCenter);
 
-        double distSq = client.player.squaredDistanceTo(topCenter);
+        double distSq = client.player.distanceToSqr(topCenter);
         if (distSq > 16.0) {
             if (autoWalk) {
-                client.options.forwardKey.setPressed(true);
+                client.options.keyUp.setDown(true);
             }
             return;
         }
@@ -170,59 +171,59 @@ public class SnifferBotClient implements ClientModInitializer {
         client.player.getInventory().setSelectedSlot(seedSlot);
 
         BlockHitResult hit = new BlockHitResult(topCenter, Direction.UP, spot, false);
-        ActionResult res = client.interactionManager.interactBlock(client.player, Hand.MAIN_HAND, hit);
-        if (res.isAccepted()) {
-            client.player.swingHand(Hand.MAIN_HAND);
+        InteractionResult res = client.gameMode.useItemOn(client.player, InteractionHand.MAIN_HAND, hit);
+        if (res.consumesAction()) {
+            client.player.swing(InteractionHand.MAIN_HAND);
             plantedCount++;
             actionCooldown = 2;
         }
     }
 
-    private void tickRestock(MinecraftClient client) {
+    private void tickRestock(Minecraft client) {
         if (savedChestPos == null) {
             mode = Mode.PLANTING;
             return;
         }
 
-        BlockState state = client.world.getBlockState(savedChestPos);
-        if (!state.isOf(Blocks.CHEST) && !state.isOf(Blocks.TRAPPED_CHEST) && !state.isOf(Blocks.BARREL)) {
+        BlockState state = client.level.getBlockState(savedChestPos);
+        if (!state.is(Blocks.CHEST) && !state.is(Blocks.TRAPPED_CHEST) && !state.is(Blocks.BARREL)) {
             savedChestPos = null;
             mode = Mode.PLANTING;
             stopWalk(client);
             return;
         }
 
-        Vec3d chestCenter = Vec3d.ofCenter(savedChestPos);
+        Vec3 chestCenter = Vec3.atCenterOf(savedChestPos);
         lookAt(client, chestCenter);
 
-        double distSq = client.player.squaredDistanceTo(chestCenter);
+        double distSq = client.player.distanceToSqr(chestCenter);
         if (distSq > 9.0) {
             if (autoWalk) {
-                client.options.forwardKey.setPressed(true);
+                client.options.keyUp.setDown(true);
             }
             return;
         }
 
         stopWalk(client);
 
-        if (!(client.player.currentScreenHandler instanceof GenericContainerScreenHandler handler)) {
+        if (!(client.player.containerMenu instanceof ChestMenu menu)) {
             BlockHitResult hit = new BlockHitResult(chestCenter, Direction.UP, savedChestPos, false);
-            ActionResult res = client.interactionManager.interactBlock(client.player, Hand.MAIN_HAND, hit);
-            if (res.isAccepted()) {
-                client.player.swingHand(Hand.MAIN_HAND);
+            InteractionResult res = client.gameMode.useItemOn(client.player, InteractionHand.MAIN_HAND, hit);
+            if (res.consumesAction()) {
+                client.player.swing(InteractionHand.MAIN_HAND);
             }
             actionCooldown = 8;
             return;
         }
 
         chestOpenTicks++;
-        int chestSlots = handler.getRows() * 9;
+        int chestSlots = menu.getRowCount() * 9;
         boolean takenSomething = false;
 
         for (int i = 0; i < chestSlots; i++) {
-            ItemStack stack = handler.getSlot(i).getStack();
+            ItemStack stack = menu.getSlot(i).getItem();
             if (isAllowedSeed(stack)) {
-                client.interactionManager.clickSlot(handler.syncId, i, 0, SlotActionType.QUICK_MOVE, client.player);
+                client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, client.player);
                 takenSomething = true;
                 actionCooldown = 3;
                 break;
@@ -230,7 +231,7 @@ public class SnifferBotClient implements ClientModInitializer {
         }
 
         if (!takenSomething || chestOpenTicks > 40) {
-            client.player.closeHandledScreen();
+            client.player.closeContainer();
             chestOpenTicks = 0;
             mode = Mode.PLANTING;
             actionCooldown = 5;
@@ -239,24 +240,24 @@ public class SnifferBotClient implements ClientModInitializer {
 
     private boolean isAllowedSeed(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;
-        if (plantTorchflower && stack.isOf(Items.TORCHFLOWER_SEEDS)) return true;
-        if (plantPitcherPod && stack.isOf(Items.PITCHER_POD)) return true;
+        if (plantTorchflower && stack.is(Items.TORCHFLOWER_SEEDS)) return true;
+        if (plantPitcherPod && stack.is(Items.PITCHER_POD)) return true;
         return false;
     }
 
-    private int findHotbarSeedSlot(PlayerInventory inv) {
+    private int findHotbarSeedSlot(Inventory inv) {
         for (int i = 0; i < 9; i++) {
-            if (isAllowedSeed(inv.getStack(i))) return i;
+            if (isAllowedSeed(inv.getItem(i))) return i;
         }
         return -1;
     }
 
-    private boolean moveSeedFromInventoryToHotbar(MinecraftClient client) {
-        if (client.currentScreen != null) return false;
-        PlayerEntity player = client.player;
+    private boolean moveSeedFromInventoryToHotbar(Minecraft client) {
+        if (client.screen != null) return false;
+        Player player = client.player;
         int sourceSlot = -1;
         for (int i = 9; i <= 35; i++) {
-            if (isAllowedSeed(player.playerScreenHandler.getSlot(i).getStack())) {
+            if (isAllowedSeed(player.inventoryMenu.getSlot(i).getItem())) {
                 sourceSlot = i;
                 break;
             }
@@ -265,62 +266,62 @@ public class SnifferBotClient implements ClientModInitializer {
 
         int targetHotbar = 36;
         for (int i = 36; i <= 44; i++) {
-            if (player.playerScreenHandler.getSlot(i).getStack().isEmpty()) {
+            if (player.inventoryMenu.getSlot(i).getItem().isEmpty()) {
                 targetHotbar = i;
                 break;
             }
         }
 
-        int syncId = player.playerScreenHandler.syncId;
-        client.interactionManager.clickSlot(syncId, sourceSlot, 0, SlotActionType.PICKUP, player);
-        client.interactionManager.clickSlot(syncId, targetHotbar, 0, SlotActionType.PICKUP, player);
-        if (!player.currentScreenHandler.getCursorStack().isEmpty()) {
-            client.interactionManager.clickSlot(syncId, sourceSlot, 0, SlotActionType.PICKUP, player);
+        int syncId = player.inventoryMenu.containerId;
+        client.gameMode.handleInventoryMouseClick(syncId, sourceSlot, 0, ClickType.PICKUP, player);
+        client.gameMode.handleInventoryMouseClick(syncId, targetHotbar, 0, ClickType.PICKUP, player);
+        if (!player.containerMenu.getCarried().isEmpty()) {
+            client.gameMode.handleInventoryMouseClick(syncId, sourceSlot, 0, ClickType.PICKUP, player);
         }
         return true;
     }
 
-    private static BlockPos findNextFarmland(MinecraftClient client) {
-        BlockPos origin = client.player.getBlockPos();
+    private static BlockPos findNextFarmland(Minecraft client) {
+        BlockPos origin = client.player.blockPosition();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
 
-        for (BlockPos pos : BlockPos.iterate(origin.add(-6, -2, -6), origin.add(6, 2, 6))) {
-            BlockState state = client.world.getBlockState(pos);
-            if (!state.isOf(Blocks.FARMLAND)) continue;
+        for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-6, -2, -6), origin.offset(6, 2, 6))) {
+            BlockState state = client.level.getBlockState(pos);
+            if (!state.is(Blocks.FARMLAND)) continue;
 
-            BlockPos above = pos.up();
-            if (!client.world.getBlockState(above).isAir()) continue;
+            BlockPos above = pos.above();
+            if (!client.level.getBlockState(above).isAir()) continue;
 
-            double d = pos.getSquaredDistance(origin);
+            double d = pos.distSqr(origin);
             if (d < bestDist) {
                 bestDist = d;
-                best = pos.toImmutable();
+                best = pos.immutable();
             }
         }
         return best;
     }
 
-    private static void lookAt(MinecraftClient client, Vec3d target) {
+    private static void lookAt(Minecraft client, Vec3 target) {
         if (client.player == null) return;
-        Vec3d eyes = client.player.getEyePos();
+        Vec3 eyes = client.player.getEyePosition();
         double dx = target.x - eyes.x;
         double dy = target.y - eyes.y;
         double dz = target.z - eyes.z;
         double horiz = Math.sqrt(dx * dx + dz * dz);
 
         float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float pitch = MathHelper.clamp((float) (-Math.toDegrees(Math.atan2(dy, horiz))), -90.0f, 90.0f);
+        float pitch = Mth.clamp((float) (-Math.toDegrees(Math.atan2(dy, horiz))), -90.0f, 90.0f);
 
-        client.player.setYaw(yaw);
-        client.player.setPitch(pitch);
-        client.player.setHeadYaw(yaw);
-        client.player.setBodyYaw(yaw);
+        client.player.setYRot(yaw);
+        client.player.setXRot(pitch);
+        client.player.setYHeadRot(yaw);
+        client.player.setYBodyRot(yaw);
     }
 
-    private static void stopWalk(MinecraftClient client) {
+    private static void stopWalk(Minecraft client) {
         if (client != null && client.options != null) {
-            client.options.forwardKey.setPressed(false);
+            client.options.keyUp.setDown(false);
         }
     }
 
@@ -328,27 +329,27 @@ public class SnifferBotClient implements ClientModInitializer {
         return pos == null ? "brak (naciśnij H)" : pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
     }
 
-    private static void renderHud(DrawContext ctx) {
-        MinecraftClient client = MinecraftClient.getInstance();
+    private static void renderHud(GuiGraphics ctx) {
+        Minecraft client = Minecraft.getInstance();
         if (client == null || client.player == null) return;
 
         int x = 8, y = 8, w = 230, h = 72;
         ctx.fill(x, y, x + w, y + h, 0xCC101018);
         ctx.fill(x, y, x + w, y + 1, 0xFF55C4FF);
-        ctx.drawItem(ICON_STACK, x + 6, y + 5);
+        ctx.renderItem(ICON_STACK, x + 6, y + 5);
 
         String status = enabled ? "§aSnifferBot: " + mode.label : "§cSnifferBot: STOP";
-        ctx.drawTextWithShadow(client.textRenderer, status, x + 26, y + 9, 0xFFFFFF);
-        ctx.drawTextWithShadow(client.textRenderer, "Posadzone: §e" + plantedCount, x + 6, y + 25, 0xE0E0E0);
-        ctx.drawTextWithShadow(client.textRenderer, "Cel: §b" + fmtPos(currentTarget), x + 6, y + 39, 0xE0E0E0);
-        ctx.drawTextWithShadow(client.textRenderer, "Skrzynia [H]: §6" + fmtPos(savedChestPos), x + 6, y + 53, 0xE0E0E0);
+        ctx.drawString(client.font, status, x + 26, y + 9, 0xFFFFFF, true);
+        ctx.drawString(client.font, "Posadzone: §e" + plantedCount, x + 6, y + 25, 0xE0E0E0, true);
+        ctx.drawString(client.font, "Cel: §b" + fmtPos(currentTarget), x + 6, y + 39, 0xE0E0E0, true);
+        ctx.drawString(client.font, "Skrzynia [H]: §6" + fmtPos(savedChestPos), x + 6, y + 53, 0xE0E0E0, true);
     }
 
     public static class PlanterScreen extends Screen {
         private final Screen parent;
 
         public PlanterScreen(Screen parent) {
-            super(Text.literal("SnifferBot 1.21.11"));
+            super(Component.literal("SnifferBot 1.21.11"));
             this.parent = parent;
         }
 
@@ -357,68 +358,68 @@ public class SnifferBotClient implements ClientModInitializer {
             int cx = this.width / 2 - 100;
             int top = this.height / 2 - 72;
 
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Bot: " + (enabled ? "§aAKTYWNY" : "§cSTOP")),
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("Bot: " + (enabled ? "§aAKTYWNY" : "§cSTOP")),
                     btn -> {
                         enabled = !enabled;
                         if (!enabled) {
                             mode = Mode.IDLE;
-                            stopWalk(this.client);
+                            stopWalk(this.minecraft);
                         } else {
                             mode = Mode.PLANTING;
                         }
-                        btn.setMessage(Text.literal("Bot: " + (enabled ? "§aAKTYWNY" : "§cSTOP")));
+                        btn.setMessage(Component.literal("Bot: " + (enabled ? "§aAKTYWNY" : "§cSTOP")));
                     }
-            ).dimensions(cx, top, 200, 20).build());
+            ).bounds(cx, top, 200, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Torchflower Seeds: " + (plantTorchflower ? "§aON" : "§cOFF")),
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("Torchflower Seeds: " + (plantTorchflower ? "§aON" : "§cOFF")),
                     btn -> {
                         plantTorchflower = !plantTorchflower;
-                        btn.setMessage(Text.literal("Torchflower Seeds: " + (plantTorchflower ? "§aON" : "§cOFF")));
+                        btn.setMessage(Component.literal("Torchflower Seeds: " + (plantTorchflower ? "§aON" : "§cOFF")));
                     }
-            ).dimensions(cx, top + 24, 200, 20).build());
+            ).bounds(cx, top + 24, 200, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Pitcher Pod: " + (plantPitcherPod ? "§aON" : "§cOFF")),
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("Pitcher Pod: " + (plantPitcherPod ? "§aON" : "§cOFF")),
                     btn -> {
                         plantPitcherPod = !plantPitcherPod;
-                        btn.setMessage(Text.literal("Pitcher Pod: " + (plantPitcherPod ? "§aON" : "§cOFF")));
+                        btn.setMessage(Component.literal("Pitcher Pod: " + (plantPitcherPod ? "§aON" : "§cOFF")));
                     }
-            ).dimensions(cx, top + 48, 200, 20).build());
+            ).bounds(cx, top + 48, 200, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Auto-chodzenie: " + (autoWalk ? "§aON" : "§cOFF")),
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("Auto-chodzenie: " + (autoWalk ? "§aON" : "§cOFF")),
                     btn -> {
                         autoWalk = !autoWalk;
-                        btn.setMessage(Text.literal("Auto-chodzenie: " + (autoWalk ? "§aON" : "§cOFF")));
+                        btn.setMessage(Component.literal("Auto-chodzenie: " + (autoWalk ? "§aON" : "§cOFF")));
                     }
-            ).dimensions(cx, top + 72, 200, 20).build());
+            ).bounds(cx, top + 72, 200, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Wyczyść skrzynię"),
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("Wyczyść skrzynię"),
                     btn -> {
                         savedChestPos = null;
-                        btn.setMessage(Text.literal("Skrzynia wyczyszczona"));
+                        btn.setMessage(Component.literal("Skrzynia wyczyszczona"));
                     }
-            ).dimensions(cx, top + 96, 200, 20).build());
+            ).bounds(cx, top + 96, 200, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Zamknij"), btn -> this.close())
-                    .dimensions(cx, top + 124, 200, 20).build());
+            this.addRenderableWidget(Button.builder(Component.literal("Zamknij"), btn -> this.onClose())
+                    .bounds(cx, top + 124, 200, 20).build());
         }
 
         @Override
-        public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+        public void render(GuiGraphics ctx, int mouseX, int mouseY, float delta) {
             ctx.fill(this.width / 2 - 110, this.height / 2 - 88, this.width / 2 + 110, this.height / 2 + 86, 0xCC12121A);
             super.render(ctx, mouseX, mouseY, delta);
-            ctx.drawItem(ICON_STACK, this.width / 2 - 102, this.height / 2 - 82);
-            ctx.drawTextWithShadow(this.textRenderer, this.title, this.width / 2 - 80, this.height / 2 - 78, 0xFFFFFF);
+            ctx.renderItem(ICON_STACK, this.width / 2 - 102, this.height / 2 - 82);
+            ctx.drawString(this.font, this.title, this.width / 2 - 80, this.height / 2 - 78, 0xFFFFFF, true);
         }
 
         @Override
-        public void close() {
-            if (this.client != null) {
-                this.client.setScreen(parent);
+        public void onClose() {
+            if (this.minecraft != null) {
+                this.minecraft.setScreen(parent);
             }
         }
     }
